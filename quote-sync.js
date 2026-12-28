@@ -83,7 +83,9 @@
    const price=await allRows('price',day,key,request,onPage);
    if(!price.length){if(requested)return null;continue;}
    const listed=await allRows('listed',day,key,request,onPage),issue=await allRows('issue',day,key,request,onPage);
-   return build(snapshot,day,price,listed,issue);
+   const overlay=build(snapshot,day,price,listed,issue);
+   if(root.MobileValuation)overlay.preview=root.MobileValuation.build(snapshot,overlay,price,listed,issue);
+   return overlay;
   }
   return null;
  }

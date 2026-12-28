@@ -98,8 +98,9 @@ function renderList(){
  let rows=visibleRows().filter(s=>watchMode?saved.has(s.code):q?true:s.market===market&&rankable(s));
  if(q)rows=rows.filter(s=>s.code.includes(q)||s.name.toLowerCase().includes(q));
  if(hasCap)rows=rows.filter(s=>number(s.market_cap)&&s.market_cap>=cap);
+ if(window.MobileFeatures)rows=rows.filter(s=>MobileFeatures.matches(s));
  rows.sort((a,b)=>Number(rankable(b))-Number(rankable(a))||(b.score??-Infinity)-(a.score??-Infinity)||a.code.localeCompare(b.code));
- $('#list-caption').textContent=(watchMode?'관심 종목':q?'검색 결과':market+' 순위')+' · '+fmt(rows.length,0)+'개'+(hasCap?' · 조건 재순위':'');
+ $('#list-caption').textContent=(watchMode?'관심 종목':q?'검색 결과':market+' 순위')+' · '+fmt(rows.length,0)+'개'+(hasCap||window.MobileFeatures?.hasFilters()?' · 조건 재순위':'');
  $('#list').replaceChildren(...rows.slice(0,limit).map((s,i)=>{
   const e=make('div','','row'),company=make('button','','company');company.type='button';company.append(make('b',s.name),make('small',s.code+' · '+s.market));company.onclick=()=>openDetail(s);
   const v=quoteFor(s);const quote=make('div',fmt(v.price,0),'quote');quote.append(make('small',number(v.change)?(v.change>0?'+':'')+fmt(v.change)+'%':'N/A',v.change>0?'up':v.change<0?'down':''));if(activeOverlay())quote.append(make('small',dateText(v.date).slice(5)+(v.review.length?' ⚠':''),'quote-basis'));
@@ -129,6 +130,7 @@ function openDetail(s){
  $('#detail-sub').textContent=s.code+' · '+s.market+' · '+(d.period||'재무 미확인')+' · '+(d.scope==='CFS'?'연결':d.scope==='OFS'?'별도':'미확인')+' · '+(s.status==='PROVISIONAL'?'평가 '+fmt(s.score,2)+'점':'평가 보류/제외');
  const area=$('#detail-content');area.replaceChildren(make('p',d.business?.text||'사업 요약 없음','business'));
  const live=quoteFor(s), priceBox=make('div','','detail-quote');priceBox.append(make('small','종가 '+dateText(live.date)),make('b',fmt(live.price,0)+'원'),make('small','시총 '+(number(live.market_cap)?fmt(live.market_cap/1e8,0)+'억원':'N/A')+' · '+(live.review.join(' / ')||'')+' · PC 평가 '+dateText(snap.date)));area.append(priceBox);
+ if(window.MobileFeatures)MobileFeatures.detail(area,s);
  if(result?.status==='HOLD')area.append(make('p','최신 종가 평가 보류: '+result.reason+'. 아래는 PC 평가 값입니다.','muted'));
  if(result?.status==='PREVIEW')area.append(make('p','최근 4분기 PER·PBR·배당 점수만 최신 종가로 잠정 계산. 나머지는 PC 기준.','muted'));
  const grid=make('div','','metrics');
@@ -154,6 +156,10 @@ function openDetail(s){
  if(!d.ownership.holders.length)owners.append(make('p','확인된 주주 정보 없음','muted'));area.append(owners);
  if(!$('#detail').open)$('#detail').showModal();
  let points=[];const redraw=()=>{const def=opts.find(x=>x[0]===select.value);points=d.chart.map(r=>({date:r.PERIOD_END,value:r.STATUS==='OK'&&number(r[def[0]])?r[def[0]]/(def[2]==='억원'?1e8:1):null}));draw(canvas,points,def[2]);meta.textContent='그래프를 터치하면 해당 분기 수치가 표시됩니다.';};
+ if(window.MobileFeatures){
+  const interactive=make('div');canvas.replaceWith(interactive);meta.remove();
+  const paint=()=>{const def=opts.find(x=>x[0]===select.value);interactive.replaceChildren();MobileFeatures.chart(interactive,d.chart.map(r=>({date:r.PERIOD_END,value:r.STATUS==='OK'&&number(r[def[0]])?r[def[0]]/(def[2]==='억원'?1e8:1):null})), 'quarter');};select.onchange=paint;paint();return;
+ }
  select.onchange=redraw;canvas.onpointerdown=ev=>{const rect=canvas.getBoundingClientRect(),idx=Math.round((ev.clientX-rect.left-48)/(rect.width-60)*Math.max(1,points.length-1)),p=points[Math.max(0,Math.min(points.length-1,idx))];if(p)meta.textContent=p.date+' · '+fmt(p.value)+(opts.find(x=>x[0]===select.value)[2]);};requestAnimationFrame(redraw);
 }
 function draw(canvas,points,unit){
@@ -194,6 +200,7 @@ async function syncQuotes(auto=false){
   if(!next){state.textContent='더 최근 제공된 시세가 없습니다. 기존 데이터 유지.';return;}
   if(snap.id!==base.id)throw Error('평가 데이터가 바뀌었습니다. 다시 실행하세요.');
   await put('quote-overlay',next);quoteOverlay=next;render();
+  if(window.MobileFeatures)try{await MobileFeatures.record(next);}catch(e){console.warn('Local chart history save failed');}
   if($('#detail').open)$('#detail').close();
   state.textContent='저장 완료: '+dateText(next.date)+' · '+fmt(next.matched,0)+'개 · 주식수 검토 '+fmt(next.review,0)+'개 · '+(next.preview?'잠정 재평가 '+fmt(next.preview.ready,0)+'개 / 보류 '+fmt(next.preview.hold,0)+'개':'기존 평가 점수 유지');
  }catch(e){state.textContent='업데이트 보류: '+e.message+' (기존 데이터 유지)';}
@@ -203,6 +210,6 @@ $('#sync-quotes').onclick=()=>syncQuotes(false);
 $('#clear-key').onclick=async()=>{if(syncing)return;try{await put('market-key',null);marketKey='';remembered=false;$('#remember-key').checked=false;$('#market-key').value='';$('#quote-state').textContent='저장 인증키 삭제 완료';}catch(e){$('#quote-state').textContent='키 삭제 실패';}};
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncQuotes(true).catch(()=>{});});
 (async()=>{
- try{db=await openDB();saved=new Set(await get('watch')||[]);snap=await get('snapshot')||null;quoteOverlay=await get('quote-overlay')||null;marketKey=await get('market-key')||'';remembered=!!marketKey;$('#remember-key').checked=remembered;render();if(remembered)syncQuotes(true).catch(()=>{});}catch(e){notify('기기 저장소 오류: '+e.message);}
+ try{db=await openDB();saved=new Set(await get('watch')||[]);snap=await get('snapshot')||null;quoteOverlay=await get('quote-overlay')||null;marketKey=await get('market-key')||'';remembered=!!marketKey;$('#remember-key').checked=remembered;render();if(window.MobileFeatures)await MobileFeatures.init();if(remembered)syncQuotes(true).catch(()=>{});}catch(e){notify('기기 저장소 오류: '+e.message);}
  if('serviceWorker' in navigator&&isSecureContext){try{await navigator.serviceWorker.register('./sw.js');await navigator.serviceWorker.ready;$('#offline-state').textContent='오프라인 화면 준비 완료. 비행기 모드에서 다시 열어 확인하세요.';}catch(e){$('#offline-state').textContent='오프라인 설치 실패: '+e.message;}}else $('#offline-state').textContent='오프라인 설치는 HTTPS 주소에서 지원됩니다.';
 })();

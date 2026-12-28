@@ -67,7 +67,10 @@
    if(shares!==a.listed_shares)flags.push('상장주식수 변경');
    if(issued!==shares)flags.push('발행·상장주식수 차이');
    if(flags.length)review++;
-   quotes[s.code]={price:close,change,market_cap:cap,listed_shares:shares,review:flags};matched++;
+   const o=int(q.mkp),h=int(q.hipr),low=int(q.lopr),vol=int(q.trqu);
+   const good=o>0&&h>0&&low>0&&vol>0&&low<=Math.min(o,close)&&h>=Math.max(o,close);
+   quotes[s.code]={price:close,change,market_cap:cap,listed_shares:shares,review:flags,isin:a.isin,
+      quality:good?1:vol===0?2:0,open:good?o:null,high:good?h:null,low:good?low:null,volume:good?vol:0};matched++;
   }
   if(!matched)throw Error('검증된 시세 없음 (기존 데이터 유지)');
   return {base_id:snapshot.id,date:day,quotes,matched,review,missing};

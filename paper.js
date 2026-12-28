@@ -1,4 +1,5 @@
 'use strict';
+/* PAPER_UI_V7 */
 (function(root){
 const validInt=x=>Number.isSafeInteger(x)&&x>0, money=x=>Number.isFinite(x)&&Math.abs(x)<=Number.MAX_SAFE_INTEGER, req=(x,m)=>{if(!x)throw Error(m)};
 function replay(account,history,end){
@@ -42,5 +43,21 @@ function replay(account,history,end){
  let total=cash;for(const [c,p] of Object.entries(pos)){const r=maps[c].get(end);if(p.blocked||!r||r.isin!==p.isin||r.shares!==p.shares||!validInt(r.close)||r.review?.length||![1,2].includes(r.quality)){warnings.push(c+' 기업행위 또는 종가 검토 필요');p.mark=null;}else{p.mark=r.close;total+=p.qty*p.mark;}}
  return {cash,positions:pos,realized,total:warnings.length||!money(total)?null:total,series,warnings};
 }
-const api={replay};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MobilePaper=api;
+function parseOrderInteger(value){
+ const str=String(value).trim();req(/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(str),'양의 정수 금액 또는 수량을 입력하세요.');
+ const n=Number(str.replaceAll(',',''));req(validInt(n),'금액 또는 수량 범위 확인');return n;
+}
+function orderQuantity(value,mode,price){
+ const n=parseOrderInteger(value);req(validInt(price),'체결가 오류');req(['amount','qty'].includes(mode),'주문 방식 오류');
+ const qty=mode==='amount'?Math.floor(n/price):n;
+ req(validInt(qty),'1주를 주문하기에 금액이 부족합니다.');const total=qty*price;
+ req(money(total),'금액 범위 초과');return {qty,total,remainder:mode==='amount'?n-total:0};
+}
+function searchStocks(stocks,query){
+ const norm=x=>String(x??'').normalize('NFKC').toLocaleLowerCase('ko-KR').replace(/\s+/g,'');
+ const q=norm(query);if(!q)return [];
+ const rank=s=>norm(s.code)===q?0:norm(s.name)===q?1:norm(s.name).startsWith(q)?2:norm(s.code).startsWith(q)?3:norm(s.name).includes(q)?4:5;
+ return stocks.filter(s=>norm(s.code).includes(q)||norm(s.name).includes(q)).sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name,'ko'));
+}
+const api={replay,parseOrderInteger,orderQuantity,searchStocks};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MobilePaper=api;
 })(globalThis);

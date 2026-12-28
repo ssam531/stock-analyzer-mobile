@@ -219,7 +219,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
   try{
    const reg=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});
    await navigator.serviceWorker.ready;
-   state.textContent='앱 화면 버전 v6 · 오프라인 준비 완료';
+   state.textContent='앱 화면 버전 v7 · 오프라인 준비 완료';
    navigator.serviceWorker.controller?.postMessage({type:'STOCK_SHELL_VERSION'});
    reg.update().catch(()=>{});
    $('#refresh-shell').onclick=async()=>{

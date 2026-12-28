@@ -170,10 +170,11 @@ function draw(canvas,points,unit){
 async function syncQuotes(auto=false){
  if(!db||!snap||syncing||importing)return;
  if(auto&&(!remembered||!marketKey||!navigator.onLine))return;
- if(auto&&activeOverlay()?.date>=MobileQuotes.target())return;
+ const targetDay=MobileQuotes.target();
+ if(auto&&activeOverlay()?.date>=targetDay)return;
  if(auto){
   const stamp=await get('quote-attempt').catch(()=>null);
-  if(stamp?.base_id===snap.id&&Date.now()-stamp.time<60*60*1000)return;
+  if(stamp?.base_id===snap.id&&stamp.target===targetDay&&Date.now()-stamp.time<60*60*1000)return;
  }
  const base=snap,typed=$('#market-key').value.trim(),key=typed||marketKey;
  const state=$('#quote-state');
@@ -186,7 +187,7 @@ async function syncQuotes(auto=false){
    remembered=$('#remember-key').checked;
    await put('market-key',remembered?key:null);
   }
-  await put('quote-attempt',{base_id:base.id,time:Date.now()});
+  await put('quote-attempt',{base_id:base.id,target:targetDay,time:Date.now()});
   const requested=auto?null:($('#quote-day').value.replaceAll('-','')||null);
   state.textContent='시세 확인 중…';
   const next=await MobileQuotes.latest(base,key,activeOverlay(),(kind,count,total)=>{state.textContent=kind.toUpperCase()+' '+fmt(count,0)+' / '+fmt(total,0);},requested);

@@ -17,11 +17,10 @@
  }
  function target(now=new Date()){
   const k=new Date(now.getTime()+9*3600000), today=k.toISOString().slice(0,10).replaceAll('-','');
-  let d=previousWeekday(today);
-  // Public data may be delayed one business day; before 13:00 on a weekday
-  // only probe the preceding business day of the previous business day.
-  if(![0,6].includes(k.getUTCDay())&&k.getUTCHours()<13)d=previousWeekday(d);
-  return d;
+  // After 20:30 KST, probe today's close on weekdays. Before then,
+  // or at weekends, start at the preceding weekday. Empty results fall back.
+  const evening=k.getUTCHours()*60+k.getUTCMinutes()>=20*60+30;
+  return ![0,6].includes(k.getUTCDay())&&evening?today:previousWeekday(today);
  }
  async function allRows(kind,day,key,request=fetch,onPage=()=>{}){
   if(!Object.hasOwn(ENDPOINTS,kind)||!okDay(day)||typeof key!=='string'||!key.trim())throw Error('조회 설정 오류');

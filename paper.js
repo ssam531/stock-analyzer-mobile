@@ -1,5 +1,5 @@
 'use strict';
-/* PAPER_UI_V7 */
+/* PAPER_UI_V8 */
 (function(root){
 const validInt=x=>Number.isSafeInteger(x)&&x>0, money=x=>Number.isFinite(x)&&Math.abs(x)<=Number.MAX_SAFE_INTEGER, req=(x,m)=>{if(!x)throw Error(m)};
 function replay(account,history,end){
@@ -59,5 +59,18 @@ function searchStocks(stocks,query){
  const rank=s=>norm(s.code)===q?0:norm(s.name)===q?1:norm(s.name).startsWith(q)?2:norm(s.code).startsWith(q)?3:norm(s.name).includes(q)?4:5;
  return stocks.filter(s=>norm(s.code).includes(q)||norm(s.name).includes(q)).sort((a,b)=>rank(a)-rank(b)||a.name.localeCompare(b.name,'ko'));
 }
-const api={replay,parseOrderInteger,orderQuantity,searchStocks};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MobilePaper=api;
+function quoteAvailability(rows,date,minDate){
+ const tradable=r=>r&&r.quality===1&&!r.review?.length&&validInt(r.close)&&validInt(r.shares);
+ const r=rows.find(x=>x.date===date);
+ const nearest=rows.filter(x=>x.date>=minDate&&x.date<=date&&tradable(x)).map(x=>x.date).sort().at(-1)||null;
+ if(tradable(r))return {row:r,reason:null,nearest:null};
+ let reason;
+ if(!rows.length)reason='저장된 종목 주가 이력이 없습니다. 데이터 관리에서 주가 이력을 가져오거나 종가를 갱신하세요.';
+ else if(!r)reason='선택한 거래일의 종가가 저장되어 있지 않습니다. 휴장일 또는 미수집 날짜일 수 있습니다.';
+ else if(r.review?.length)reason='시세 검토 보류: '+r.review.join(' / ');
+ else if(r.quality===2)reason='선택한 거래일은 거래량이 없어 체결할 수 없습니다.';
+ else reason='해당 거래일의 종가 또는 주식수 검증 실패';
+ return {row:null,reason,nearest};
+}
+const api={replay,parseOrderInteger,orderQuantity,searchStocks,quoteAvailability};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.MobilePaper=api;
 })(globalThis);

@@ -1,5 +1,5 @@
 'use strict';
-/* PAPER_UI_V7 */
+/* PAPER_UI_V8 */
 (function(){
 const H=window.MobileHistory,P=window.MobilePaper;
 let pack=null,header=null,recent={},accounts=[],selected=null,paperBusy=false,initialized=false,initPromise=null;
@@ -126,7 +126,7 @@ async function openPaper(pref=''){
  if(!db||!snap){alert('평가 데이터를 먼저 가져오세요.');return;}
  if(!$('#paper').open)$('#paper').showModal();await init();await renderPaper(pref);
 }
-$('#paper-tab').onclick=()=>openPaper();
+$('#paper-tab').onclick=()=>openPaper().catch(e=>alert('모의투자 열기 실패: '+e.message));
 async function renderPaper(pref=''){
  const area=$('#paper-content');area.replaceChildren();
  const token=Symbol();area.paperToken=token;
@@ -162,20 +162,26 @@ async function renderPaper(pref=''){
  const [ql,q]=field('주문 금액 (원)','text','');q.inputMode='numeric';q.placeholder='금액 입력';trade.append(modeBar,ql);
  const quick=make('div','','paper-quick');trade.append(quick);
  const preview=make('div','','paper-estimate');preview.setAttribute('role','status');
- const submit=make('button','매수 기록','primary paper-submit');submit.disabled=true;trade.append(preview,submit);area.append(trade);
+ const retry=make('button','체결가 다시 확인','more');retry.type='button';
+ const quoteActions=make('div','','paper-quote-actions');quoteActions.append(retry);
+ const dataLink=make('button','주가 데이터 관리','more');dataLink.type='button';dataLink.onclick=()=>{$('#paper').close();openSettings();};quoteActions.append(dataLink);
+ const submit=make('button','매수 기록','primary paper-submit');submit.disabled=true;trade.append(preview,quoteActions,submit);area.append(trade);
  const chartCard=make('details','','paper-card');chartCard.append(make('summary','자산 변화 그래프'));const chartArea=make('div');chartCard.append(chartArea);area.append(chartCard);
  const ledger=make('section','','paper-card');ledger.append(make('h3','거래 내역'));
  for(const t of [...a.trades].reverse()){const row=make('div','','paper-ledger-row'),left=make('div'),right=make('div');left.append(make('b',t.name),make('small',dateText(t.date)+' · '+fmt(t.qty,0)+'주 × '+fmt(t.price,0)+'원'));right.append(make('b',(t.side==='BUY'?'매수 ':'매도 ')+fmt(t.qty*t.price,0)+'원',t.side==='BUY'?'up':'down'));row.append(left,right);ledger.append(row);}
  if(!a.trades.length)ledger.append(make('p','아직 거래 내역이 없습니다.','muted'));
  else {const undo=make('button','마지막 거래 취소','more');undo.onclick=async()=>{if(paperBusy||!confirm('마지막 거래 한 건을 취소할까요?'))return;paperBusy=true;try{await saveAccounts(accounts.map(x=>x.id===a.id?{...a,trades:a.trades.slice(0,-1)}:x));await renderPaper();}catch(e){alert(e.message);}finally{paperBusy=false;}};ledger.append(undo);}
  area.append(ledger,make('p','확인된 종가로 가상 체결합니다. 수수료·세금·배당 제외. 미확인 기업행위 및 누락 시세는 보류됩니다.','muted'));
- let cache=await historyFor(a);if(!alive())return;
- let side='BUY',mode='amount',chosen=null,context=null,quoteSeq=0,renderedTrade=null;
+ let cache={},cacheError=null;
+ try{cache=await historyFor(a);}catch(e){cacheError=e.message;}
+ if(!alive())return;
+ let side='BUY',mode='amount',chosen=null,context=null,quoteSeq=0,renderedTrade=null,quoteState={message:'',loading:false,nearest:null};
  const info=(label,value)=>{const row=make('div','','paper-estimate-row');row.append(make('span',label),make('b',value));return row;};
  const signed=(v,n=0)=>number(v)?(v>0?'+':'')+fmt(v,n):'N/A';
  const tone=v=>v>0?'up':v<0?'down':'';
  function renderAsset(){
   try{
+   if(cacheError)throw Error('주가 이력 읽기 실패: '+cacheError);
    const ed=safeDate(end.value);if(ed>latestDate())throw Error('평가일 이후 시세 없음');
    const rr=P.replay(a,cache,ed),gain=rr.total===null?null:rr.total-a.capital;
    balance.replaceChildren(make('small','총 평가자산'),make('h2',rr.total===null?'평가 보류':fmt(rr.total,0)+'원'),make('p',gain===null?'수익률 N/A':signed(gain)+'원 ('+signed(gain/a.capital*100,2)+'%)','paper-profit '+tone(gain)));
@@ -200,29 +206,43 @@ async function renderPaper(pref=''){
  function renderQuick(){quick.replaceChildren();for(const [label,value] of mode==='amount'?[['10만',100000],['50만',500000],['100만',1000000],['500만',5000000]]:[['1주',1],['10주',10],['50주',50],['100주',100]]){const b=make('button',label);b.onclick=()=>{q.value=fmt(value,0);renderEstimate();};quick.append(b);}const all=make('button','최대');all.onclick=()=>{if(!context)return;const max=side==='BUY'?Math.floor(context.cash/context.price):context.available;const val=mode==='amount'?max*context.price:max;if(val>0&&Number.isSafeInteger(val))q.value=fmt(val,0);renderEstimate();};quick.append(all);}
  function choose(s){if(!s){preview.textContent='종목 정보가 없습니다.';return;}chosen=s;k.value=s.name;results.replaceChildren();picked.hidden=false;picked.replaceChildren(make('b',s.name),make('small',s.code+' · '+s.market));loadQuote();}
  function searchStocks(){
-  chosen=null;context=null;++quoteSeq;renderedTrade=null;picked.hidden=true;results.replaceChildren();
+  chosen=null;context=null;++quoteSeq;renderedTrade=null;quoteState={message:'',loading:false,nearest:null};picked.hidden=true;results.replaceChildren();
   const found=P.searchStocks(snap.stocks,k.value).slice(0,12);
   for(const s of found){const row=make('button','','paper-search-option');const l=make('span');l.append(make('b',s.name),make('small',s.code+' · '+s.market));row.append(l,make('span',s.quote_anchor?'선택':'거래 검토','muted'));row.onclick=()=>choose(s);results.append(row);}
   if(k.value.trim()&&!found.length)results.append(make('p','검색 결과 없음','muted'));renderEstimate();
  }
  k.oninput=searchStocks;k.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();const found=P.searchStocks(snap.stocks,k.value);if(found.length===1||found[0]?.code===k.value.trim()||found[0]?.name===k.value.trim())choose(found[0]);}};
  async function loadQuote(){
-  const seq=++quoteSeq,s=chosen,dt=safeDate(d.value);context=null;renderEstimate();
-  if(!s)return;
-  preview.textContent='체결가 확인 중…';
+  const seq=++quoteSeq,s=chosen,dt=safeDate(d.value);context=null;
+  quoteState={message:'체결가 확인 중…',loading:true,nearest:null};renderEstimate();
+  if(!s){quoteState={message:'',loading:false,nearest:null};renderEstimate();return;}
   try{
-   if(!s.quote_anchor?.isin||!/^\d{8}$/.test(dt)||dt<a.start||dt>latestDate()||dt<(a.trades.at(-1)?.date||a.start))throw Error('거래일 또는 종목을 확인하세요. 마지막 기록 이전 날짜는 주문할 수 없습니다.');
+   const minDate=a.trades.at(-1)?.date||a.start;
+   if(!s.quote_anchor?.isin)throw Error('이 종목의 증권 식별정보가 없습니다. PC 평가 데이터를 새로 가져오세요.');
+   if(!/^\d{8}$/.test(dt)||dt<a.start||dt>latestDate()||dt<minDate)throw Error('거래 가능 날짜: '+dateText(minDate)+' ~ '+dateText(latestDate()));
    const h=await historyFor(a,{code:s.code,isin:s.quote_anchor.isin});if(!alive()||seq!==quoteSeq)return;
-   const r=h[s.code].find(x=>x.date===dt);
-   if(!r||r.quality!==1||r.review?.length||!Number.isSafeInteger(r.close)||r.close<=0)throw Error('해당 거래일의 확인된 체결가가 없습니다.');
-   const rr=P.replay(a,h,dt);context={h,price:r.close,cash:rr.cash,available:rr.positions[s.code]?.qty||0,s,dt};renderEstimate();
-  }catch(e){if(alive()&&seq===quoteSeq){context=null;renderedTrade=null;submit.disabled=true;preview.textContent=e.message;}}
+   const check=P.quoteAvailability(h[s.code],dt,minDate);
+   if(!check.row){
+    quoteState={message:check.reason,loading:false,nearest:check.nearest};
+    renderEstimate();return;
+   }
+   const r=check.row,rr=P.replay(a,h,dt);
+   context={h,price:r.close,cash:rr.cash,available:rr.positions[s.code]?.qty||0,s,dt};quoteState={message:'',loading:false,nearest:null};renderEstimate();
+  }catch(e){if(alive()&&seq===quoteSeq){context=null;quoteState={message:e.message,loading:false,nearest:null};renderEstimate();}}
  }
  function renderEstimate(){
   renderedTrade=null;submit.disabled=true;preview.replaceChildren();
-  if(!context){preview.append(make('p',chosen?'종목 및 거래일의 체결가를 확인해 주세요.':'종목명 또는 코드를 검색한 후 선택하세요.','muted'));return;}
+  retry.disabled=!chosen||quoteState.loading;
+  quoteActions.hidden=!!context;
+  if(!context){
+   preview.append(make('p',chosen?(quoteState.message||'체결가 다시 확인을 눌러 주세요.'):'종목명 또는 코드를 검색한 후 선택하세요.',chosen&&!quoteState.loading?'paper-order-error':'muted'));
+   if(chosen&&quoteState.nearest&&quoteState.nearest!==safeDate(d.value)){
+    const nearest=quoteState.nearest,b=make('button',dateText(nearest)+' 종가로 주문일 변경','more');b.type='button';b.onclick=()=>{d.value=isoDate(nearest);loadQuote();};preview.append(b);
+   }
+   return;
+  }
   const {price,cash,available,s,dt,h}=context;
-  preview.append(info('체결 기준 종가',fmt(price,0)+'원'),info(side==='BUY'?'주문 가능 현금':'매도 가능 수량',side==='BUY'?fmt(cash,0)+'원':fmt(available,0)+'주'));
+  preview.append(info('체결일',dateText(dt)),info('체결 기준 종가',fmt(price,0)+'원'),info(side==='BUY'?'주문 가능 현금':'매도 가능 수량',side==='BUY'?fmt(cash,0)+'원':fmt(available,0)+'주'));
   if(!q.value.trim())return;
   try{
    const order=P.orderQuantity(q.value,mode,price);
@@ -232,9 +252,9 @@ async function renderPaper(pref=''){
    const next={...a,trades:[...a.trades,t]};P.replay(next,h,dt);renderedTrade={next,t};submit.disabled=false;
   }catch(e){preview.append(make('p',e.message,'paper-order-error'));}
  }
- buy.onclick=()=>setSide('BUY');sell.onclick=()=>setSide('SELL');amountMode.onclick=()=>setMode('amount');qtyMode.onclick=()=>setMode('qty');d.onchange=loadQuote;q.oninput=renderEstimate;
+ buy.onclick=()=>setSide('BUY');sell.onclick=()=>setSide('SELL');amountMode.onclick=()=>setMode('amount');qtyMode.onclick=()=>setMode('qty');d.onchange=loadQuote;retry.onclick=loadQuote;q.oninput=renderEstimate;
  q.onblur=()=>{try{q.value=fmt(P.parseOrderInteger(q.value),0);}catch(e){}};
- submit.onclick=async()=>{if(paperBusy||!renderedTrade)return;paperBusy=true;try{const {next,t}=renderedTrade;if(!confirm(t.name+' '+fmt(t.qty,0)+'주 '+(t.side==='BUY'?'매수':'매도')+' · '+fmt(t.price*t.qty,0)+'원에 기록할까요?'))return;await saveAccounts(accounts.map(x=>x.id===a.id?next:x));await renderPaper(t.code);}catch(e){alert(e.message);}finally{paperBusy=false;}};
+ submit.onclick=async()=>{if(paperBusy||!renderedTrade)return;if(safeDate(d.value)!==renderedTrade.t.date){await loadQuote();return;}paperBusy=true;try{const {next,t}=renderedTrade;if(!confirm(t.name+' '+fmt(t.qty,0)+'주 '+(t.side==='BUY'?'매수':'매도')+' · '+fmt(t.price*t.qty,0)+'원에 기록할까요?'))return;await saveAccounts(accounts.map(x=>x.id===a.id?next:x));await renderPaper(t.code);}catch(e){alert(e.message);}finally{paperBusy=false;}};
  setSide('BUY');setMode('amount');if(pref&&stockFor(pref))choose(stockFor(pref));
 }
 $('#index-history').onclick=async()=>{

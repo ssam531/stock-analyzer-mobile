@@ -4,6 +4,7 @@ const number=x=>typeof x==='number'&&Number.isFinite(x);
 const fmt=(x,n=2)=>number(x)?x.toLocaleString('ko-KR',{maximumFractionDigits:n}):'N/A';
 const dateText=s=>String(s||'').replace(/^(\d{4})(\d{2})(\d{2})$/,'$1.$2.$3');
 const make=(tag,text='',className='')=>{const e=document.createElement(tag);e.textContent=text;e.className=className;return e};
+let quoteOverlay=null, marketKey='', remembered=false, syncing=false;
 let snap=null, market='KOSPI', watchMode=false, limit=50, saved=new Set(), db=null, importing=false;
 function openDB(){return new Promise((resolve,reject)=>{const r=indexedDB.open('stockanalyzer-mobile',1);r.onupgradeneeded=()=>r.result.createObjectStore('local');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});}
 function get(key){return new Promise((res,rej)=>{const tx=db.transaction('local','readonly'),r=tx.objectStore('local').get(key);r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);});}
@@ -37,24 +38,32 @@ $('#open-settings').onclick=$('#settings-tab').onclick=openSettings;
 $('#first-import').onclick=openSettings;
 $('#import').onclick=()=>$('#file').click();
 $('#file').onchange=async()=>{
- const file=$('#file').files[0];$('#file').value='';if(!file||importing)return;
+ const file=$('#file').files[0];$('#file').value='';if(!file||importing||syncing)return;
  importing=true;$('#import').disabled=true;notify('검증 및 저장 중…');
  try{
   if(!db)throw Error('기기 저장소를 사용할 수 없습니다.');
   if(file.size>250e6)throw Error('파일이 너무 큽니다.');
   const next=validate(JSON.parse(await file.text()),snap);
-  await put('snapshot',next);snap=next;limit=50;render();notify('저장 완료: '+dateText(snap.date)+' · '+fmt(snap.stocks.length,0)+'개');
+  await put('snapshot',next);snap=next;if(quoteOverlay?.base_id!==snap.id)quoteOverlay=null;limit=50;render();notify('저장 완료: '+dateText(snap.date)+' · '+fmt(snap.stocks.length,0)+'개');
  }catch(e){notify('가져오기 실패: '+e.message+' (기존 데이터 유지)');}
  finally{importing=false;$('#import').disabled=false;}
 };
 all('dialog .close').forEach(b=>b.onclick=()=>b.closest('dialog').close());
+function activeOverlay(){return snap&&quoteOverlay?.base_id===snap.id&&quoteOverlay.date>=snap.date?quoteOverlay:null;}
+function quoteFor(s){const overlay=activeOverlay(),q=overlay?.quotes[s.code];return q?{...q,date:overlay.date}:{price:s.price,change:s.change,market_cap:s.market_cap,date:snap.date,review:overlay?['최신 시세 미확인']:[]};}
 function displayState(){
- $('#snapshot-date').textContent=snap?dateText(snap.date)+' 종가 · 저장 데이터':'저장 데이터 없음';
+ const q=activeOverlay();
+ $('#snapshot-date').textContent=snap?'평가 '+dateText(snap.date)+(q?' · 시세 '+dateText(q.date):' · 저장 데이터'):'저장 데이터 없음';
+ $('#quote-day').max=window.MobileQuotes.target().replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
+ $('#quote-day').min=snap?String(snap.date).replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3'):'';
+ $('#quote-notice').hidden=!q;
+ $('#quote-notice').textContent=q?'종가 '+dateText(q.date)+' · '+fmt(q.matched,0)+'개 확인 · 주식수 검토 '+fmt(q.review,0)+'개 · 미확인 '+fmt(q.missing,0)+'개(기존 시세 표시). 점수·순위·시총 필터·PER/PBR/배당은 '+dateText(snap.date)+' 평가 기준.':'';
+
  $('#storage-state').textContent=snap?'평가 '+dateText(snap.date)+' / 재무 '+dateText(snap.financial_date)+' / 신규 반영 '+dateText(snap.financial_update_date||'없음'):'저장된 평가 데이터가 없습니다.';
 }
 function render(){
  displayState();$('#empty').hidden=!!snap;$('#overview').hidden=!snap;if(!snap)return;
- $('#index-strip').replaceChildren(...['KOSPI','KOSDAQ'].map(m=>{const d=snap.market_indices[m]||{},e=make('div','','index');e.append(make('small',m),make('strong',fmt(d.close)));if(number(d.change_pct))e.append(make('span',(d.change_pct>0?'+':'')+fmt(d.change_pct)+'%',d.change_pct>=0?'up':'down'));return e;}));
+ $('#index-strip').replaceChildren(...['KOSPI','KOSDAQ'].map(m=>{const d=snap.market_indices[m]||{},e=make('div','','index');e.append(make('small',m+(activeOverlay()?' · '+dateText(snap.date):'')),make('strong',fmt(d.close)));if(number(d.change_pct))e.append(make('span',(d.change_pct>0?'+':'')+fmt(d.change_pct)+'%',d.change_pct>=0?'up':'down'));return e;}));
  $('#counts').replaceChildren(...[['평가 대상',snap.stocks.length],['순위 산정',snap.counts.PROVISIONAL||0]].map(([k,v])=>{const e=make('div','','count');e.append(make('small',k),make('strong',fmt(v,0)));return e;}));
  renderList();
 }
@@ -69,7 +78,7 @@ function renderList(){
  $('#list-caption').textContent=(watchMode?'관심 종목':q?'검색 결과':market+' 순위')+' · '+fmt(rows.length,0)+'개'+(hasCap?' · 조건 재순위':'');
  $('#list').replaceChildren(...rows.slice(0,limit).map((s,i)=>{
   const e=make('div','','row'),company=make('button','','company');company.type='button';company.append(make('b',s.name),make('small',s.code+' · '+s.market));company.onclick=()=>openDetail(s);
-  const quote=make('div',fmt(s.price,0),'quote');quote.append(make('small',number(s.change)?(s.change>0?'+':'')+fmt(s.change)+'%':'N/A',s.change>0?'up':s.change<0?'down':''));
+  const v=quoteFor(s);const quote=make('div',fmt(v.price,0),'quote');quote.append(make('small',number(v.change)?(v.change>0?'+':'')+fmt(v.change)+'%':'N/A',v.change>0?'up':v.change<0?'down':''));if(activeOverlay())quote.append(make('small',dateText(v.date).slice(5)+(v.review.length?' ⚠':''),'quote-basis'));
   const rank=watchMode||q?fmt(s.rank,0):String(i+1);
   const score=make('button',rankable(s)?fmt(s.score,1):'—','score company');score.setAttribute('aria-label','평가 상세');score.onclick=()=>openDetail(s);
   e.append(make('span',rank,'rank'),company,quote,score,star(s));return e;
@@ -93,6 +102,7 @@ function openDetail(s){
  $('#detail-name').textContent=s.name;
  $('#detail-sub').textContent=s.code+' · '+s.market+' · '+(d.period||'재무 미확인')+' · '+(d.scope==='CFS'?'연결':d.scope==='OFS'?'별도':'미확인')+' · '+(s.status==='PROVISIONAL'?'평가 '+fmt(s.score,2)+'점':'평가 보류/제외');
  const area=$('#detail-content');area.replaceChildren(make('p',d.business?.text||'사업 요약 없음','business'));
+ const live=quoteFor(s), priceBox=make('div','','detail-quote');priceBox.append(make('small','종가 '+dateText(live.date)),make('b',fmt(live.price,0)+'원'),make('small','시총 '+(number(live.market_cap)?fmt(live.market_cap/1e8,0)+'억원':'N/A')+' · '+(live.review.join(' / ')||'')+' · 아래 평가지표 기준 '+dateText(snap.date)));area.append(priceBox);
  const grid=make('div','','metrics');
  for(const [k,label,unit,score] of metrics){
   const item=make('div','','metric'),n=d.metrics[k];
@@ -129,7 +139,41 @@ function draw(canvas,points,unit){
  points.forEach((p,i)=>{if(number(p.value)){ctx.fillStyle='#126a60';ctx.beginPath();ctx.arc(X(i),Y(p.value),2,0,Math.PI*2);ctx.fill();}});
  ctx.fillStyle='#687d75';ctx.fillText(points[0].date||'',L,h-7);ctx.textAlign='right';ctx.fillText(points.at(-1).date||'',R,h-7);
 }
+async function syncQuotes(auto=false){
+ if(!db||!snap||syncing||importing)return;
+ if(auto&&(!remembered||!marketKey||!navigator.onLine))return;
+ if(auto&&activeOverlay()?.date>=MobileQuotes.target())return;
+ if(auto){
+  const stamp=await get('quote-attempt').catch(()=>null);
+  if(stamp?.base_id===snap.id&&Date.now()-stamp.time<60*60*1000)return;
+ }
+ const base=snap,typed=$('#market-key').value.trim(),key=typed||marketKey;
+ const state=$('#quote-state');
+ if(!key){if(!auto)state.textContent='공공데이터 인증키를 입력해 주세요.';return;}
+ if(!base.stocks.some(r=>r.quote_anchor)){state.textContent='증권 식별정보가 없습니다. PC에서 새 전체 평가 파일을 내보내고 다시 가져오세요.';return;}
+ syncing=true;$('#sync-quotes').disabled=true;$('#import').disabled=true;
+ try{
+  if(!auto){
+   $('#market-key').value='';marketKey=key;
+   remembered=$('#remember-key').checked;
+   await put('market-key',remembered?key:null);
+  }
+  await put('quote-attempt',{base_id:base.id,time:Date.now()});
+  const requested=auto?null:($('#quote-day').value.replaceAll('-','')||null);
+  state.textContent='시세 확인 중…';
+  const next=await MobileQuotes.latest(base,key,activeOverlay(),(kind,count,total)=>{state.textContent=kind.toUpperCase()+' '+fmt(count,0)+' / '+fmt(total,0);},requested);
+  if(!next){state.textContent='더 최근 제공된 시세가 없습니다. 기존 데이터 유지.';return;}
+  if(snap.id!==base.id)throw Error('평가 데이터가 바뀌었습니다. 다시 실행하세요.');
+  await put('quote-overlay',next);quoteOverlay=next;render();
+  if($('#detail').open)$('#detail').close();
+  state.textContent='저장 완료: '+dateText(next.date)+' · '+fmt(next.matched,0)+'개 · 주식수 검토 '+fmt(next.review,0)+'개 · 평가 점수 유지';
+ }catch(e){state.textContent='업데이트 보류: '+e.message+' (기존 데이터 유지)';}
+ finally{syncing=false;$('#sync-quotes').disabled=false;$('#import').disabled=false;}
+}
+$('#sync-quotes').onclick=()=>syncQuotes(false);
+$('#clear-key').onclick=async()=>{if(syncing)return;try{await put('market-key',null);marketKey='';remembered=false;$('#remember-key').checked=false;$('#market-key').value='';$('#quote-state').textContent='저장 인증키 삭제 완료';}catch(e){$('#quote-state').textContent='키 삭제 실패';}};
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncQuotes(true).catch(()=>{});});
 (async()=>{
- try{db=await openDB();saved=new Set(await get('watch')||[]);snap=await get('snapshot')||null;render();}catch(e){notify('기기 저장소 오류: '+e.message);}
+ try{db=await openDB();saved=new Set(await get('watch')||[]);snap=await get('snapshot')||null;quoteOverlay=await get('quote-overlay')||null;marketKey=await get('market-key')||'';remembered=!!marketKey;$('#remember-key').checked=remembered;render();if(remembered)syncQuotes(true).catch(()=>{});}catch(e){notify('기기 저장소 오류: '+e.message);}
  if('serviceWorker' in navigator&&isSecureContext){try{await navigator.serviceWorker.register('./sw.js');await navigator.serviceWorker.ready;$('#offline-state').textContent='오프라인 화면 준비 완료. 비행기 모드에서 다시 열어 확인하세요.';}catch(e){$('#offline-state').textContent='오프라인 설치 실패: '+e.message;}}else $('#offline-state').textContent='오프라인 설치는 HTTPS 주소에서 지원됩니다.';
 })();

@@ -1,4 +1,5 @@
 'use strict';
+/* QUOTE_RETRY_V9 */
 const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
 const number=x=>typeof x==='number'&&Number.isFinite(x);
 const fmt=(x,n=2)=>number(x)?x.toLocaleString('ko-KR',{maximumFractionDigits:n}):'N/A';
@@ -175,17 +176,21 @@ function draw(canvas,points,unit){
 }
 async function syncQuotes(auto=false){
  if(!db||!snap||syncing||importing)return;
- if(auto&&(!remembered||!marketKey||!navigator.onLine))return;
+ if(auto&&(!remembered||!marketKey||!navigator.onLine||document.visibilityState!=='visible'))return;
  const targetDay=MobileQuotes.target();
- if(auto&&activeOverlay()?.date>=targetDay)return;
+ $('#quote-day').max=targetDay.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3');
+ const lastDate=activeOverlay()?.date||snap.date;
+ if(auto&&lastDate>=targetDay)return;
+ // Prevent simultaneous timer, foreground, and manual requests during storage lookup.
+ syncing=true;
  if(auto){
   const stamp=await get('quote-attempt').catch(()=>null);
-  if(stamp?.base_id===snap.id&&stamp.target===targetDay&&Date.now()-stamp.time<60*60*1000)return;
+  if(!MobileQuotes.shouldAuto(snap,activeOverlay(),stamp)){syncing=false;return;}
  }
  const base=snap,typed=$('#market-key').value.trim(),key=typed||marketKey;
  const state=$('#quote-state');
- if(!key){if(!auto)state.textContent='공공데이터 인증키를 입력해 주세요.';return;}
- if(!base.stocks.some(r=>r.quote_anchor)){state.textContent='증권 식별정보가 없습니다. PC에서 새 전체 평가 파일을 내보내고 다시 가져오세요.';return;}
+ if(!key){syncing=false;if(!auto)state.textContent='공공데이터 인증키를 입력해 주세요.';return;}
+ if(!base.stocks.some(r=>r.quote_anchor)){state.textContent='증권 식별정보가 없습니다. PC에서 새 전체 평가 파일을 내보내고 다시 가져오세요.';syncing=false;return;}
  syncing=true;$('#sync-quotes').disabled=true;$('#import').disabled=true;
  try{
   if(!auto){
@@ -197,7 +202,7 @@ async function syncQuotes(auto=false){
   const requested=auto?null:($('#quote-day').value.replaceAll('-','')||null);
   state.textContent='시세 확인 중…';
   const next=await MobileQuotes.latest(base,key,activeOverlay(),(kind,count,total)=>{state.textContent=kind.toUpperCase()+' '+fmt(count,0)+' / '+fmt(total,0);},requested);
-  if(!next){state.textContent='더 최근 제공된 시세가 없습니다. 기존 데이터 유지.';return;}
+  if(!next){state.textContent='목표 '+dateText(targetDay)+' 자료 미제공 또는 미완료 · 기존 '+dateText(activeOverlay()?.date||base.date)+' 유지 · 자동 확인 30분 간격';return;}
   if(snap.id!==base.id)throw Error('평가 데이터가 바뀌었습니다. 다시 실행하세요.');
   await put('quote-overlay',next);quoteOverlay=next;render();
   if(window.MobileFeatures)try{await MobileFeatures.record(next);}catch(e){console.warn('Local chart history save failed');}
@@ -208,7 +213,13 @@ async function syncQuotes(auto=false){
 }
 $('#sync-quotes').onclick=()=>syncQuotes(false);
 $('#clear-key').onclick=async()=>{if(syncing)return;try{await put('market-key',null);marketKey='';remembered=false;$('#remember-key').checked=false;$('#market-key').value='';$('#quote-state').textContent='저장 인증키 삭제 완료';}catch(e){$('#quote-state').textContent='키 삭제 실패';}};
-document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncQuotes(true).catch(()=>{});});
+function autoQuoteCheck(){if(document.visibilityState==='visible')syncQuotes(true).catch(()=>{});}
+document.addEventListener('visibilitychange',autoQuoteCheck);
+window.addEventListener('pageshow',autoQuoteCheck);
+window.addEventListener('online',autoQuoteCheck);
+// iOS can suspend a background web app; this timer only checks while visible.
+// The attempt timestamp limits actual calls to once per 30 minutes per target.
+setInterval(autoQuoteCheck,60000);
 (async()=>{
  try{db=await openDB();saved=new Set(await get('watch')||[]);snap=await get('snapshot')||null;quoteOverlay=await get('quote-overlay')||null;marketKey=await get('market-key')||'';remembered=!!marketKey;$('#remember-key').checked=remembered;render();if(window.MobileFeatures)await MobileFeatures.init();if(remembered)syncQuotes(true).catch(()=>{});}catch(e){notify('기기 저장소 오류: '+e.message);}
  if('serviceWorker' in navigator&&isSecureContext){
@@ -219,7 +230,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
   try{
    const reg=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});
    await navigator.serviceWorker.ready;
-   state.textContent='앱 화면 버전 v8 · 오프라인 준비 완료';
+   state.textContent='앱 화면 버전 v9 · 오프라인 준비 완료';
    navigator.serviceWorker.controller?.postMessage({type:'STOCK_SHELL_VERSION'});
    reg.update().catch(()=>{});
    $('#refresh-shell').onclick=async()=>{

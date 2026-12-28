@@ -1,4 +1,4 @@
-/* Direct, read-only public-market API access. No scoring formulas or credentials. */
+/* Direct, read-only public-market API access. QUOTE_RETRY_V9 */
 'use strict';
 (function(root){
  const BASE='https://apis.data.go.kr/1160100/';
@@ -17,10 +17,37 @@
  }
  function target(now=new Date()){
   const k=new Date(now.getTime()+9*3600000), today=k.toISOString().slice(0,10).replaceAll('-','');
-  // After 20:30 KST, probe today's close on weekdays. Before then,
+  // After 18:30 KST, probe today's close on weekdays. Before then,
   // or at weekends, start at the preceding weekday. Empty results fall back.
-  const evening=k.getUTCHours()*60+k.getUTCMinutes()>=20*60+30;
+  const evening=k.getUTCHours()*60+k.getUTCMinutes()>=18*60+30;
   return ![0,6].includes(k.getUTCDay())&&evening?today:previousWeekday(today);
+ }
+ function shouldAuto(snapshot,existing,stamp,now=new Date()){
+  if(!snapshot)return false;
+  const eligible=target(now),floor=existing?.base_id===snapshot.id?existing.date:snapshot.date;
+  if(floor>=eligible)return false;
+  const age=now.getTime()-stamp?.time;
+  return !(stamp?.base_id===snapshot.id&&stamp.target===eligible&&age>=0&&age<30*60*1000);
+ }
+ async function available(kind,day,key,request=fetch){
+  if(!Object.hasOwn(ENDPOINTS,kind)||!okDay(day)||typeof key!=='string'||!key.trim())throw Error('조회 설정 오류');
+  const url=new URL(BASE+ENDPOINTS[kind]);url.search=new URLSearchParams({serviceKey:key,resultType:'json',basDt:day,numOfRows:'1',pageNo:'1'}).toString();
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),35000);
+  let j;
+  try{
+   const response=await request(url.toString(),{method:'GET',mode:'cors',credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer',signal:controller.signal});
+   if(!response.ok)throw Error('HTTP');j=await response.json();
+  }catch(e){throw Error(kind.toUpperCase()+' 연결 또는 응답 실패');}
+  finally{clearTimeout(timer);}
+  const status=String(j?.response?.header?.resultCode),body=j?.response?.body;
+  if(['03','3'].includes(status))return 0;
+  if(status!=='00'||!body)throw Error(kind.toUpperCase()+' API 응답 오류');
+  const n=int(body.totalCount);
+  if(n===null||n<0||n>100000||int(body.pageNo)!==1)throw Error('제공 여부 확인 실패');
+  if(n===0)return 0;
+  let batch=body.items?.item??[];if(!Array.isArray(batch))batch=[batch];
+  if(int(body.numOfRows)!==1||batch.length!==1||batch[0]?.basDt!==day)throw Error('제공 기준일 또는 데이터 확인 실패');
+  return n;
  }
  async function allRows(kind,day,key,request=fetch,onPage=()=>{}){
   if(!Object.hasOwn(ENDPOINTS,kind)||!okDay(day)||typeof key!=='string'||!key.trim())throw Error('조회 설정 오류');
@@ -82,15 +109,23 @@
   if(!requested&&day<=floor)return null;
   for(let tries=0;tries<10&&day>=floor;tries++,day=previousWeekday(day)){
    if(!requested&&day<=floor)return null;
+   let ready=true;
+   for(const kind of Object.keys(ENDPOINTS)){
+    const count=await available(kind,day,key,request);
+    onPage(kind+' 확인',count?1:0,count);
+    if(!count){ready=false;break;}
+   }
+   if(!ready){if(requested)return null;continue;}
    const price=await allRows('price',day,key,request,onPage);
    if(!price.length){if(requested)return null;continue;}
    const listed=await allRows('listed',day,key,request,onPage),issue=await allRows('issue',day,key,request,onPage);
+   if(!listed.length||!issue.length){if(requested)return null;continue;}
    const overlay=build(snapshot,day,price,listed,issue);
    if(root.MobileValuation)overlay.preview=root.MobileValuation.build(snapshot,overlay,price,listed,issue);
    return overlay;
   }
   return null;
  }
- const API={previousWeekday,target,allRows,build,latest};
+ const API={previousWeekday,target,shouldAuto,available,allRows,build,latest};
  if(typeof module!=='undefined'&&module.exports)module.exports=API;else root.MobileQuotes=API;
 })(globalThis);

@@ -1,7 +1,7 @@
 'use strict';
 /* Refresh UI assets only. IndexedDB, private snapshots, API keys, and accounts
    are never opened, modified or cleared by this worker. */
-const VERSION='v8';
+const VERSION='v9';
 const PREFIX='stockanalyzer-mobile-shell-';
 const CACHE=PREFIX+VERSION;
 const REQUIRED=['index.html','app.css','app.js','quote-sync.js','history.js','paper.js','features.js','valuation-preview.js'];
@@ -14,9 +14,9 @@ async function fetchFresh(cache,name){
  if(!response.ok||new URL(response.url||canonical).origin!==self.location.origin)throw Error('Shell file unavailable: '+name);
  if(name==='index.html'){
   const html=await response.clone().text();
-  if(!html.includes('id="paper-tab"')||!html.includes('SHELL v8'))throw Error('New index.html not yet deployed');
+  if(!html.includes('id="paper-tab"')||!html.includes('SHELL v9'))throw Error('New index.html not yet deployed');
  }
- if(name==='app.js'&&!(await response.clone().text()).includes('앱 화면 버전'))throw Error('New app.js not yet deployed');
+ if(['app.js','quote-sync.js'].includes(name)&&!(await response.clone().text()).includes('QUOTE_RETRY_V9'))throw Error('New app.js not yet deployed');
  if(['paper.js','features.js','app.css'].includes(name)&&!(await response.clone().text()).includes('PAPER_UI_V8'))throw Error('New paper UI not yet deployed: '+name);
  await cache.put(canonical,response);
 }

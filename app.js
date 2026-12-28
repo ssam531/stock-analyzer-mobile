@@ -211,5 +211,22 @@ $('#clear-key').onclick=async()=>{if(syncing)return;try{await put('market-key',n
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncQuotes(true).catch(()=>{});});
 (async()=>{
  try{db=await openDB();saved=new Set(await get('watch')||[]);snap=await get('snapshot')||null;quoteOverlay=await get('quote-overlay')||null;marketKey=await get('market-key')||'';remembered=!!marketKey;$('#remember-key').checked=remembered;render();if(window.MobileFeatures)await MobileFeatures.init();if(remembered)syncQuotes(true).catch(()=>{});}catch(e){notify('기기 저장소 오류: '+e.message);}
- if('serviceWorker' in navigator&&isSecureContext){try{await navigator.serviceWorker.register('./sw.js');await navigator.serviceWorker.ready;$('#offline-state').textContent='오프라인 화면 준비 완료. 비행기 모드에서 다시 열어 확인하세요.';}catch(e){$('#offline-state').textContent='오프라인 설치 실패: '+e.message;}}else $('#offline-state').textContent='오프라인 설치는 HTTPS 주소에서 지원됩니다.';
+ if('serviceWorker' in navigator&&isSecureContext){
+  const state=$('#offline-state');
+  let manual=false;
+  navigator.serviceWorker.addEventListener('message',e=>{if(e.data?.type==='STOCK_SHELL_READY')state.textContent='앱 화면 버전 '+e.data.version+' · 기기 데이터 유지';});
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{state.textContent='새 화면 설치 완료. 창을 닫고 다시 열면 적용됩니다.';if(manual&&!syncing&&!importing)location.reload();});
+  try{
+   const reg=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});
+   await navigator.serviceWorker.ready;
+   state.textContent='앱 화면 버전 v6 · 오프라인 준비 완료';
+   navigator.serviceWorker.controller?.postMessage({type:'STOCK_SHELL_VERSION'});
+   reg.update().catch(()=>{});
+   $('#refresh-shell').onclick=async()=>{
+    if(syncing||importing){state.textContent='파일 가져오기 또는 종가 갱신이 끝난 후 다시 시도하세요.';return;}
+    manual=true;state.textContent='새 화면 확인 중…';
+    try{await reg.update();if(reg.installing||reg.waiting)state.textContent='새 화면 설치 중…';else{manual=false;location.reload();}}catch(e){manual=false;state.textContent='화면 갱신 확인 실패 · 기존 데이터 유지';}
+   };
+  }catch(e){state.textContent='오프라인 설치 실패: '+e.message;}
+ }else $('#offline-state').textContent='오프라인 설치는 HTTPS 주소에서 지원됩니다.';
 })();

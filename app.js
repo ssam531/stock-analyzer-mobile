@@ -1,5 +1,5 @@
 'use strict';
-/* QUOTE_RETRY_V9 */
+/* QUOTE_RETRY_V10 */
 const $=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
 const number=x=>typeof x==='number'&&Number.isFinite(x);
 const fmt=(x,n=2)=>number(x)?x.toLocaleString('ko-KR',{maximumFractionDigits:n}):'N/A';
@@ -202,7 +202,7 @@ async function syncQuotes(auto=false){
   const requested=auto?null:($('#quote-day').value.replaceAll('-','')||null);
   state.textContent='시세 확인 중…';
   const next=await MobileQuotes.latest(base,key,activeOverlay(),(kind,count,total)=>{state.textContent=kind.toUpperCase()+' '+fmt(count,0)+' / '+fmt(total,0);},requested);
-  if(!next){state.textContent='목표 '+dateText(targetDay)+' 자료 미제공 또는 미완료 · 기존 '+dateText(activeOverlay()?.date||base.date)+' 유지 · 자동 확인 30분 간격';return;}
+  if(!next){state.textContent='목표 '+dateText(targetDay)+' 자료 미제공 또는 미완료 · 기존 '+dateText(activeOverlay()?.date||base.date)+' 유지 · 제공 후 자동 갱신 · 10~30분 간격 확인';return;}
   if(snap.id!==base.id)throw Error('평가 데이터가 바뀌었습니다. 다시 실행하세요.');
   await put('quote-overlay',next);quoteOverlay=next;render();
   if(window.MobileFeatures)try{await MobileFeatures.record(next);}catch(e){console.warn('Local chart history save failed');}
@@ -218,7 +218,7 @@ document.addEventListener('visibilitychange',autoQuoteCheck);
 window.addEventListener('pageshow',autoQuoteCheck);
 window.addEventListener('online',autoQuoteCheck);
 // iOS can suspend a background web app; this timer only checks while visible.
-// The attempt timestamp limits actual calls to once per 30 minutes per target.
+// The attempt timestamp limits actual calls to once per 10–30 minutes per target.
 setInterval(autoQuoteCheck,60000);
 (async()=>{
  try{db=await openDB();saved=new Set(await get('watch')||[]);snap=await get('snapshot')||null;quoteOverlay=await get('quote-overlay')||null;marketKey=await get('market-key')||'';remembered=!!marketKey;$('#remember-key').checked=remembered;render();if(window.MobileFeatures)await MobileFeatures.init();if(remembered)syncQuotes(true).catch(()=>{});}catch(e){notify('기기 저장소 오류: '+e.message);}
@@ -230,7 +230,7 @@ setInterval(autoQuoteCheck,60000);
   try{
    const reg=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});
    await navigator.serviceWorker.ready;
-   state.textContent='앱 화면 버전 v9 · 오프라인 준비 완료';
+   state.textContent='앱 화면 버전 v10 · 오프라인 준비 완료';
    navigator.serviceWorker.controller?.postMessage({type:'STOCK_SHELL_VERSION'});
    reg.update().catch(()=>{});
    $('#refresh-shell').onclick=async()=>{

@@ -1,4 +1,4 @@
-/* Direct, read-only public-market API access. QUOTE_RETRY_V9 */
+/* Direct, read-only public-market API access. QUOTE_RETRY_V10 */
 'use strict';
 (function(root){
  const BASE='https://apis.data.go.kr/1160100/';
@@ -17,17 +17,19 @@
  }
  function target(now=new Date()){
   const k=new Date(now.getTime()+9*3600000), today=k.toISOString().slice(0,10).replaceAll('-','');
-  // After 18:30 KST, probe today's close on weekdays. Before then,
-  // or at weekends, start at the preceding weekday. Empty results fall back.
-  const evening=k.getUTCHours()*60+k.getUTCMinutes()>=18*60+30;
-  return ![0,6].includes(k.getUTCDay())&&evening?today:previousWeekday(today);
+  // Next-business-day release begins at 13:00 KST. Never probe today's close.
+  const released=!([0,6].includes(k.getUTCDay()))&&k.getUTCHours()>=13;
+  const publicationDay=released?today:previousWeekday(today);
+  return previousWeekday(publicationDay);
  }
  function shouldAuto(snapshot,existing,stamp,now=new Date()){
   if(!snapshot)return false;
   const eligible=target(now),floor=existing?.base_id===snapshot.id?existing.date:snapshot.date;
   if(floor>=eligible)return false;
   const age=now.getTime()-stamp?.time;
-  return !(stamp?.base_id===snapshot.id&&stamp.target===eligible&&age>=0&&age<30*60*1000);
+  const k=new Date(now.getTime()+9*3600000),hour=k.getUTCHours();
+  const interval=(hour>=13&&hour<16?10:30)*60*1000;
+  return !(stamp?.base_id===snapshot.id&&stamp.target===eligible&&age>=0&&age<interval);
  }
  async function available(kind,day,key,request=fetch){
   if(!Object.hasOwn(ENDPOINTS,kind)||!okDay(day)||typeof key!=='string'||!key.trim())throw Error('조회 설정 오류');

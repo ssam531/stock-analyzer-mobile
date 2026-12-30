@@ -1,11 +1,11 @@
 'use strict';
 /* Refresh UI assets only. IndexedDB, private snapshots, API keys, and accounts
    are never opened, modified or cleared by this worker. */
-const VERSION='v10';
+const VERSION='v10-bill1';
 const PREFIX='stockanalyzer-mobile-shell-';
 const CACHE=PREFIX+VERSION;
 const REQUIRED=['index.html','app.css','app.js','quote-sync.js','history.js','paper.js','features.js','valuation-preview.js'];
-const OPTIONAL=['manifest.webmanifest','icon-192.png','icon-512.png'];
+const OPTIONAL=['manifest.webmanifest','icon-bill-192.png','icon-bill-512.png','apple-touch-icon-bill.png'];
 const SCOPE=self.registration.scope;
 const url=name=>new URL(name,SCOPE).href;
 async function fetchFresh(cache,name){
